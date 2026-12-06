@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>NetGram » Маркетплейс</title>
+<!-- SDK mini app. Если NetGram отдаёт свой SDK — замените src по документации. -->
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  :root {
+    --bg: #1a1a1c;
+    --panel: #232326;
+    --tab: #3a3a3e;
+    --tab-active: #151517;
+    --text: #f2f2f3;
+    --muted: #9a9aa0;
+    --card: #5e9c6c;
+    --buy: #2b8cf0;
+    --star: #f5b81c;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { background: var(--bg); color: var(--text);
+    font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  body { padding: env(safe-area-inset-top) 12px calc(env(safe-area-inset-bottom) + 12px); min-height: 100vh; }
+
+  header { padding: 16px 4px 12px; }
+  h1 { font-size: 20px; font-weight: 600; }
+
+  .tabs { display: flex; gap: 8px; margin: 4px 0 16px; overflow-x: auto; }
+  .tab { flex: none; border: 0; border-radius: 8px; padding: 9px 16px; cursor: pointer;
+    background: var(--tab); color: var(--muted); font: inherit; font-weight: 600; }
+  .tab[aria-selected="true"] { background: var(--tab-active); color: var(--text); }
+  .tab:focus-visible, .buy:focus-visible { outline: 2px solid var(--buy); outline-offset: 2px; }
+
+  .grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+  .item { background: var(--panel); border-radius: 8px; overflow: hidden; }
+  .pic { aspect-ratio: 4 / 3; background: var(--card); display: grid; place-items: center; padding: 8px; }
+  .pic img { max-width: 70%; max-height: 90%; object-fit: contain; }
+  .pic .glyph { font-size: 44px; }
+  .pic .label { font-size: 17px; font-weight: 700; color: #fff; text-align: center; word-break: break-all; }
+  .row { display: flex; align-items: center; justify-content: space-between; padding: 6px; gap: 6px; }
+  .buy { border: 0; border-radius: 4px; background: var(--buy); color: #fff; font: inherit;
+    font-weight: 700; font-size: 12px; padding: 5px 12px; cursor: pointer; }
+  .buy[disabled] { opacity: .5; cursor: default; }
+  .price { color: var(--text); font-weight: 600; font-size: 13px; }
+  .price::before { content: "★ "; color: var(--star); }
+
+  .state { grid-column: 1 / -1; text-align: center; color: var(--muted); padding: 48px 0; }
+</style>
+</head>
+<body>
+<header><h1>NetGram » Маркетплейс</h1></header>
+
+<div class="tabs" role="tablist">
+  <button class="tab" role="tab" data-kind="number">NFT номер</button>
+  <button class="tab" role="tab" data-kind="username">NFT юзернейм</button>
+  <button class="tab" role="tab" data-kind="gift" aria-selected="true">Подарки</button>
+</div>
+
+<main class="grid" id="grid" aria-live="polite"></main>
+
+<script>
+(() => {
+  const sdk = window.Telegram && window.Telegram.WebApp;
+  if (sdk) { sdk.ready(); sdk.expand(); }
+
+  const grid = document.getElementById('grid');
+  const tabs = [...document.querySelectorAll('.tab')];
+  let kind = 'gift';
+
+  const fmt = n => new Intl.NumberFormat('ru-RU').format(n).replace(/\u00a0/g, ' ');
+  const note = (msg) => (sdk && sdk.showAlert) ? sdk.showAlert(msg) : alert(msg);
+
+  function card(item) {
+    const el = document.createElement('div');
+    el.className = 'item';
+
+    const pic = document.createElement('div');
+    pic.className = 'pic';
+    if (item.kind === 'gift') {
+      if (item.image) {
+        const img = new Image();
+        img.src = item.image; img.alt = item.title; img.loading = 'lazy';
+        pic.append(img);
+      } else {
+        const g = document.createElement('span'); g.className = 'glyph'; g.textContent = '🎁';
+        pic.append(g);
+      }
+    } else {
+      const l = document.createElement('span'); l.className = 'label'; l.textContent = item.title;
+      pic.append(l);
+    }
+
+    const row = document.createElement('div');
+    row.className = 'row';
+    const btn = document.createElement('button');
+    btn.className = 'buy'; btn.textContent = 'КУПИТЬ';
+    btn.setAttribute('aria-label', 'Купить ' + item.title);
+    btn.addEventListener('click', () => buy(item, btn));
+    const price = document.createElement('span');
+    price.className = 'price'; price.textContent = fmt(item.price);
+    row.append(btn, price);
+
+    el.append(pic, row);
+    return el;
+  }
+
+  function setState(text) {
+    grid.replaceChildren();
+    const s = document.createElement('div'); s.className = 'state'; s.textContent = text;
+    grid.append(s);
+  }
+
+  async function load() {
+    setState('Загрузка…');
+    try {
+      const r = await fetch('/api/items?kind=' + kind);
+      if (!r.ok) throw new Error(r.status);
+      const items = await r.json();
+      if (!items.length) return setState('Здесь пока ничего нет.');
+      grid.replaceChildren(...items.map(card));
+    } catch (e) {
+      setState('Не удалось загрузить каталог. Попробуйте ещё раз.');
+    }
+  }
+
+  async function buy(item, btn) {
+    if (!sdk || !sdk.initData) return note('Откройте маркетплейс из NetGram, чтобы купить.');
+    btn.disabled = true;
+    try {
+      const r = await fetch('/api/invoice', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ init_data: sdk.initData, item_id: item.id })
+      });
+      if (r.status === 409) { note('Этот товар уже продан.'); return load(); }
+      if (!r.ok) throw new Error(r.status);
+      const { link } = await r.json();
+      sdk.openInvoice(link, status => {
+        if (status === 'paid') load();
+        else btn.disabled = false;
+      });
+    } catch (e) {
+      btn.disabled = false;
+      note('Не получилось создать счёт. Попробуйте ещё раз.');
+    }
+  }
+
+  tabs.forEach(t => t.addEventListener('click', () => {
+    kind = t.dataset.kind;
+    tabs.forEach(x => x.setAttribute('aria-selected', String(x === t)));
+    load();
+  }));
+
+  load();
+})();
+</script>
+</body>
+</html>
